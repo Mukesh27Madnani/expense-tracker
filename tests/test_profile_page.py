@@ -11,7 +11,18 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "test.db"))
     db.init_db()
     db.seed_db()
-    db.create_user("Alice Smith", "alice@example.com", "password123")
+    uid = db.create_user("Alice Smith", "alice@example.com", "password123")
+    conn = db.get_db()
+    conn.executemany(
+        "INSERT INTO expenses (user_id, amount, category, date, description) VALUES (?, ?, ?, ?, ?)",
+        [
+            (uid, 10.0, "Food", "2026-12-01", "Lunch"),
+            (uid, 20.0, "Bills", "2026-12-02", "Phone"),
+            (uid, 30.0, "Transport", "2026-12-03", "Taxi"),
+        ],
+    )
+    conn.commit()
+    conn.close()
     flask_app.config["TESTING"] = True
     return flask_app.test_client()
 
