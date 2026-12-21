@@ -104,3 +104,76 @@ def seed_db():
         conn.commit()
     finally:
         conn.close()
+
+
+def get_user_by_id(user_id):
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT id, name, email, created_at FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def _range_clause(start, end):
+    """Return (sql_fragment, params) for an inclusive date range.
+
+    Only fixed SQL strings are concatenated; the dates are always bound.
+    """
+    sql = ""
+    params = []
+    if start:
+        sql += " AND date >= ?"
+        params.append(start)
+    if end:
+        sql += " AND date <= ?"
+        params.append(end)
+    return sql, params
+
+
+def get_expense_summary(user_id, start=None, end=None):
+    """Return (total, count, top_category_or_None) for the user and range."""
+    clause, params = _range_clause(start, end)
+    conn = get_db()
+    try:
+        total, count = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0), COUNT(*) FROM expenses "
+            "WHERE user_id = ?" + clause,
+            [user_id, *params],
+        ).fetchone()
+        top = conn.execute(
+            "SELECT category FROM expenses WHERE user_id = ?" + clause +
+            " GROUP BY category ORDER BY SUM(amount) DESC, category LIMIT 1",
+            [user_id, *params],
+        ).fetchone()
+        return total, count, (top["category"] if top else None)
+    finally:
+        conn.close()
+
+
+def get_expenses(user_id, start=None, end=None):
+    clause, params = _range_clause(start, end)
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT id, date, description, category, amount FROM expenses "
+            "WHERE user_id = ?" + clause + " ORDER BY date DESC, id DESC",
+            [user_id, *params],
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def get_category_totals(user_id, start=None, end=None):
+    clause, params = _range_clause(start, end)
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT category, SUM(amount) AS total FROM expenses "
+            "WHERE user_id = ?" + clause +
+            " GROUP BY category ORDER BY total DESC, category",
+            [user_id, *params],
+        ).fetchall()
+    finally:
+        conn.close()

@@ -1,10 +1,21 @@
 import os
 import sqlite3
+from datetime import date, datetime, timedelta
 
 from flask import Flask, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 
-from database.db import create_user, get_db, get_user_by_email, init_db, seed_db
+from database.db import (
+    create_user,
+    get_category_totals,
+    get_db,
+    get_expense_summary,
+    get_expenses,
+    get_user_by_email,
+    get_user_by_id,
+    init_db,
+    seed_db,
+)
 
 app = Flask(__name__)
 # Production must set SECRET_KEY; the fallback is for local development only.
@@ -91,49 +102,109 @@ def logout():
     return redirect(url_for("landing"))
 
 
+def _parse_date(value):
+    """Return (iso_string_or_None, is_valid). Empty input is valid and None."""
+    value = (value or "").strip()
+    if not value:
+        return None, True
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date().isoformat(), True
+    except ValueError:
+        return None, False
+
+
+def _fmt_date(iso):
+    return datetime.strptime(iso, "%Y-%m-%d").strftime("%d %b %Y")
+
+
 @app.route("/profile")
 def profile():
-    if not session.get("user_id"):
+    user_id = session.get("user_id")
+    if not user_id:
         return redirect(url_for("login"))
 
-    # Hardcoded placeholder data — real queries are wired up in Step 5.
-    name = session.get("user_name", "")
+    row = get_user_by_id(user_id)
+    if row is None:
+        session.clear()
+        return redirect(url_for("login"))
+
+    start, start_ok = _parse_date(request.args.get("start"))
+    end, end_ok = _parse_date(request.args.get("end"))
+    error = None
+    if not start_ok or not end_ok:
+        error = "Enter dates in YYYY-MM-DD format."
+        start = end = None
+    elif start and end and start > end:
+        error = "Start date must be on or before end date."
+        start = end = None
+
+    total, count, top = get_expense_summary(user_id, start, end)
+    expenses = get_expenses(user_id, start, end)
+    cat_rows = get_category_totals(user_id, start, end)
+
+    name = row["name"]
+    try:
+        member_since = datetime.strptime(row["created_at"][:10], "%Y-%m-%d").strftime("%B %Y")
+    except (TypeError, ValueError):
+        member_since = ""
     user = {
         "name": name,
-        "email": "demo@spendly.com",
-        "member_since": "January 2026",
+        "email": row["email"],
+        "member_since": member_since,
         "initials": "".join(p[0] for p in name.split()[:2]).upper() or "?",
     }
     stats = {
-        "total_spent": "3,461.24",
-        "transaction_count": 8,
-        "top_category": "Bills",
+        "total_spent": f"{total:,.2f}",
+        "transaction_count": count,
+        "top_category": top or "\u2014",
     }
     transactions = [
-        {"date": "25 Dec 2026", "description": "Dinner out", "category": "Food", "amount": "180.75"},
-        {"date": "20 Dec 2026", "description": "Miscellaneous", "category": "Other", "amount": "120.00"},
-        {"date": "16 Dec 2026", "description": "New shoes", "category": "Shopping", "amount": "899.99"},
-        {"date": "12 Dec 2026", "description": "Movie night", "category": "Entertainment", "amount": "300.00"},
-        {"date": "08 Dec 2026", "description": "Pharmacy", "category": "Health", "amount": "450.00"},
-        {"date": "05 Dec 2026", "description": "Electricity bill", "category": "Bills", "amount": "1,200.00"},
-        {"date": "03 Dec 2026", "description": "Metro card top-up", "category": "Transport", "amount": "60.00"},
-        {"date": "01 Dec 2026", "description": "Groceries", "category": "Food", "amount": "250.50"},
+        {
+            "date": _fmt_date(e["date"]),
+            "description": e["description"] or "",
+            "category": e["category"],
+            "amount": f"{e['amount']:,.2f}",
+        }
+        for e in expenses
     ]
     categories = [
-        {"name": "Bills", "total": "1,200.00", "percent": 35},
-        {"name": "Shopping", "total": "899.99", "percent": 26},
-        {"name": "Health", "total": "450.00", "percent": 13},
-        {"name": "Food", "total": "431.25", "percent": 12},
-        {"name": "Entertainment", "total": "300.00", "percent": 9},
-        {"name": "Other", "total": "120.00", "percent": 3},
-        {"name": "Transport", "total": "60.00", "percent": 2},
+        {
+            "name": c["category"],
+            "total": f"{c['total']:,.2f}",
+            "percent": round(c["total"] / total * 100) if total else 0,
+        }
+        for c in cat_rows
     ]
+
+    today = date.today()
+    presets = [
+        {"label": "This month", "start": today.replace(day=1).isoformat(), "end": today.isoformat()},
+        {"label": "Last 30 days", "start": (today - timedelta(days=30)).isoformat(), "end": today.isoformat()},
+    ]
+    for p in presets:
+        p["active"] = (p["start"], p["end"]) == (start, end)
+    all_active = not start and not end
+
+    if start and end:
+        range_label = f"{_fmt_date(start)} \u2013 {_fmt_date(end)}"
+    elif start:
+        range_label = f"From {_fmt_date(start)}"
+    elif end:
+        range_label = f"Until {_fmt_date(end)}"
+    else:
+        range_label = ""
+
     return render_template(
         "profile.html",
         user=user,
         stats=stats,
         transactions=transactions,
         categories=categories,
+        filters={"start": start or "", "end": end or ""},
+        presets=presets,
+        all_active=all_active,
+        range_label=range_label,
+        error=error,
     )
 
 

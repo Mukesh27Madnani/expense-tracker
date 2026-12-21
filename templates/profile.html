@@ -16,6 +16,30 @@
             </div>
         </div>
 
+        <form class="filter-bar" method="get" action="{{ url_for('profile') }}">
+            <div class="filter-field">
+                <label for="start">From</label>
+                <input type="date" id="start" name="start" value="{{ filters.start }}">
+            </div>
+            <div class="filter-field">
+                <label for="end">To</label>
+                <input type="date" id="end" name="end" value="{{ filters.end }}">
+            </div>
+            <div class="filter-actions">
+                <button type="submit" class="btn-primary">Apply</button>
+                <a class="btn-ghost" href="{{ url_for('profile') }}">Clear</a>
+            </div>
+            <div class="filter-presets">
+                {% for p in presets %}
+                <a href="{{ url_for('profile', start=p.start, end=p.end) }}"
+                   class="filter-preset{% if p.active %} is-active{% endif %}">{{ p.label }}</a>
+                {% endfor %}
+                <a href="{{ url_for('profile') }}"
+                   class="filter-preset{% if all_active %} is-active{% endif %}">All time</a>
+            </div>
+        </form>
+        {% if error %}<p class="filter-error" role="alert">{{ error }}</p>{% endif %}
+
         <div class="stat-row">
             <div class="stat-tile stat-tile-primary">
                 <span class="stat-label">Total spent</span>
@@ -33,7 +57,7 @@
 
         <div class="profile-grid">
             <div class="panel">
-                <h2 class="panel-title">Recent expenses</h2>
+                <h2 class="panel-title">Expenses{% if range_label %} · {{ range_label }}{% endif %}</h2>
                 <div class="table-wrap">
                     <table class="expense-table">
                         <thead>
@@ -52,6 +76,8 @@
                                 <td><span class="badge cat-{{ t.category|lower }}">{{ t.category }}</span></td>
                                 <td class="num">₹{{ t.amount }}</td>
                             </tr>
+                            {% else %}
+                            <tr><td colspan="4" class="empty-state">No expenses in this range.</td></tr>
                             {% endfor %}
                         </tbody>
                     </table>
@@ -59,7 +85,7 @@
             </div>
 
             <div class="panel">
-                <h2 class="panel-title">Spending by category</h2>
+                <h2 class="panel-title">Spending by category{% if range_label %} · {{ range_label }}{% endif %}</h2>
                 <ul class="cat-list">
                     {% for c in categories %}
                     <li class="cat-{{ c.name|lower }}">
@@ -70,6 +96,8 @@
                         <progress class="cat-bar" value="{{ c.percent }}" max="100"
                                   aria-label="{{ c.name }}: {{ c.percent }}% of spending">{{ c.percent }}%</progress>
                     </li>
+                    {% else %}
+                    <li class="empty-state">No spending to show.</li>
                     {% endfor %}
                 </ul>
             </div>
